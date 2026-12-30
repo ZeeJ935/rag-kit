@@ -13,6 +13,7 @@ dependencies = [
     "torch>=2.14,<2.15",
     "torchvision>=0.29,<0.30",
     "transformers>=4.51",
+    "truststore>=0.10.5",
 ]
 
 [dependency-groups]
