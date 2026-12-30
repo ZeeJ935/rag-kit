@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Search and answers accepted on the held-out questions, with two exceptions
+
+- **Choice:** move on to the pilot phase. The owner set aside the second-machine check, and the judge rests on drafted labels.
+- **Reason:** the measured targets are met on the Windows PC.
+- **Evidence:** 44 held-out questions, 30 not reviewed. recall@10 34 of 35; faithfulness by the judge 32 of 35; correct refusal 9 of 9; judge agreement 0.94. The faithfulness margin is one answer and the judge passed at least one doubtful answer (q111), so treat that figure as unproven. Mac ids and embeddings not yet checked.
+
 ## 2026-12-30 · Judge calibrated on drafted labels, not a person's
 
 - **Choice:** the owner accepted automatically drafted pass/fail labels in place of human ones for `gemma4:12b`, with no human pass planned.
