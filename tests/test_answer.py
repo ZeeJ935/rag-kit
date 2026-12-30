@@ -118,6 +118,8 @@ def test_the_model_may_also_say_not_found():
 
 
 @pytest.mark.slow
+@pytest.mark.ollama
+@pytest.mark.usefixtures("ollama_models")
 def test_the_real_model_cites_and_ignores_instructions_in_a_passage():
     profile, settings = config.profile(), config.models()["llm"]
     llm = OllamaLLM(

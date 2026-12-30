@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Judge calibrated on drafted labels, not a person's
+
+- **Choice:** the owner accepted automatically drafted pass/fail labels in place of human ones for `gemma4:12b`, with no human pass planned.
+- **Reason:** the sample documents are unfamiliar to the owner.
+- **Evidence:** 50 answers, 49 drafted labels and 1 by a person. Agreement 0.94; altered numbers caught 12 of 12, real failures 4 of 7. This is one model agreeing with another: faithfulness scores are indicative and probably high. Calibrate again, with a person, on real documents.
+
 ## 2026-12-30 · Embedder stays Qwen3-Embedding-0.6B
 
 - **Choice:** keep `Qwen/Qwen3-Embedding-0.6B`. BGE-M3 was close and stays the challenger.
