@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+/data/
+/secrets/
+
+# Can contain text from private documents
+/evals/golden/*.jsonl
+/evals/results/
+.DS_Store

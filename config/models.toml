@@ -1,0 +1,63 @@
+# Confirm every name exists before relying on it.
+
+# true lets document text go to a hosted API.
+# Hosted models are set in .env and used only when allow_hosted = true.
+allow_hosted = false
+
+# Shared by every machine. Changing these means rebuilding every index.
+[embedder]
+name = "Qwen/Qwen3-Embedding-0.6B"
+dimensions = 1024
+
+[embedder_challenger]
+name = "BAAI/bge-m3"
+dimensions = 1024
+
+[chunking]
+version = 1
+target_tokens = 300
+max_tokens = 400
+overlap_tokens = 0
+
+[reranker]
+name = "Qwen/Qwen3-Reranker-0.6B"
+keep = 10
+
+[llm]
+provider = "ollama"
+context_tokens = 8192
+max_output_tokens = 600
+thinking = false
+
+[judge]
+provider = "ollama"
+name = "gemma4:12b"
+
+# One per kind of machine. RAG_PROFILE in .env picks one.
+[profiles.nvidia_12gb]
+llm = "qwen3.5:9b"
+ingest_device = "cuda"
+query_embed_device = "cpu"
+rerank_device = "cuda"
+rerank_candidates = 50
+
+[profiles.nvidia_8gb]
+llm = "qwen3.5:4b"
+ingest_device = "cuda"
+query_embed_device = "cpu"
+rerank_device = "cpu"
+rerank_candidates = 20
+
+[profiles.apple_24gb]
+llm = "qwen3.5:9b"
+ingest_device = "mps"
+query_embed_device = "cpu"
+rerank_device = "mps"
+rerank_candidates = 50
+
+[profiles.apple_16gb]
+llm = "qwen3.5:4b"
+ingest_device = "mps"
+query_embed_device = "cpu"
+rerank_device = "mps"
+rerank_candidates = 20
