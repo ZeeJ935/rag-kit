@@ -223,8 +223,13 @@ def run_jobs(
                     done(job)
                     report.access.append(job.doc_id)
                 else:
+                    # A job that has been tried before may be what killed the worker. It goes alone,
+                    # so that another crash is not counted against documents that were beside it.
+                    alone = job.attempts > 1
+                    if alone and waiting:
+                        index_waiting()
                     waiting.append((job, prepare(registry, job, cleaned, chunked)))
-                    if sum(len(chunks) for _, chunks in waiting) >= EMBED_AHEAD:
+                    if alone or sum(len(chunks) for _, chunks in waiting) >= EMBED_AHEAD:
                         index_waiting()
             except ResponseHandlingException:
                 raise
@@ -247,6 +252,13 @@ def unload_llm() -> None:
 
 
 def main() -> None:
+    from rag.ingest.worker import single_worker  # imported here: the worker imports this module
+
+    with single_worker(config.ROOT / "data" / "worker.lock"):
+        index_all()
+
+
+def index_all() -> None:
     profile, settings = config.profile(), config.models()
     version = settings["chunking"]["version"]
     if profile["ingest_device"] != "cpu":

@@ -366,6 +366,43 @@ class Registry:
                     "UPDATE jobs SET lease_until = ? WHERE job_id = ?", (self._clock() + wait, job.job_id)
                 )
 
+    def has_work(self) -> bool:
+        now = self._clock()
+        return (
+            self._db.execute(
+                "SELECT 1 FROM jobs WHERE (state = 'running' AND lease_until < ?)"
+                " OR (state = 'pending' AND COALESCE(lease_until, 0) <= ?) LIMIT 1",
+                (now, now),
+            ).fetchone()
+            is not None
+        )
+
+    def reclaim(self) -> None:
+        """Expire every lease. Only for a caller that knows no other worker is alive."""
+        with self._write():
+            self._db.execute("UPDATE jobs SET lease_until = 0 WHERE state = 'running'")
+
+    def dead_jobs(self) -> list[dict]:
+        """Index jobs that gave up and still matter: the index lacks what the source holds."""
+        rows = self._db.execute(
+            "SELECT j.job_id, j.doc_id, j.error FROM jobs AS j JOIN documents AS d USING (doc_id)"
+            " WHERE j.state = 'dead' AND d.deleted_at IS NULL AND d.canonical_doc_id IS NULL"
+            " AND d.content_hash = j.content_hash AND d.indexed_hash IS NOT j.content_hash"
+            " AND NOT EXISTS (SELECT 1 FROM jobs AS n WHERE n.doc_id = j.doc_id AND n.job_id > j.job_id)"
+            " ORDER BY j.job_id"
+        )
+        return [dict(row) for row in rows]
+
+    def retry_dead(self) -> int:
+        with self._write():
+            jobs = self.dead_jobs()
+            self._db.executemany(
+                "UPDATE jobs SET state = 'pending', attempts = 0, error = NULL, lease_until = NULL,"
+                " updated_at = ? WHERE job_id = ?",
+                [(self._clock(), job["job_id"]) for job in jobs],
+            )
+        return len(jobs)
+
     def job_counts(self) -> dict[str, int]:
         return dict(self._db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
 
