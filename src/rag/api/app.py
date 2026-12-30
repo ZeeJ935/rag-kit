@@ -2,9 +2,10 @@
 
 Run: uv run python -m rag.api.app        (this machine only, port 8000)
 
-POST /login {"username", "password"} gives a token. POST /ask {"question"} with that token answers as
-server-sent events: queued, token, then done or error. The done event holds the checked answer and
-replaces the streamed text.
+GET / is the web page. POST /login {"username", "password"} gives a token. POST /ask {"question"} with
+that token answers as server-sent events: queued, token, then done or error. The done event holds the
+checked answer and replaces the streamed text. POST /feedback rates an answer; only the person who
+asked may.
 
 Tenant and groups come from the account, read again on every request. Nothing in a request can set them.
 """
@@ -19,16 +20,27 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from rag.api.users import PATH, check, load_users
-from rag.trace import FOLDER, write_trace
+from rag.trace import FOLDER, feedback_file, read_traces, write_feedback, write_trace
 
 TOKEN_SECONDS = 8 * 3600
 FAILED_LOGINS_PER_MINUTE = 5
+WEB = Path(__file__).parent / "web"
+FILES = {"app.js": "text/javascript", "app.css": "text/css", "icon.svg": "image/svg+xml"}
+# Only this server's own files may run or load, and no other site may frame the page.
+HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'; object-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
 
 
 class Login(BaseModel):
@@ -61,6 +73,19 @@ class Window:
             self.times[name].append(self.clock())
 
 
+class Feedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    rating: Literal["up", "down"]
+    comment: str = Field(default="", max_length=1000)
+
+
+def cited(result) -> list[dict]:
+    """Each citation with the passage it points to, which the caller was allowed to search."""
+    text = {hit.chunk_id: hit.text for hit in result.context}
+    return [asdict(c) | {"text": text.get(c.chunk_id, "")} for c in result.citations]
+
+
 def event(name: str, data: dict) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -85,6 +110,40 @@ def create_app(
         if user is None or expires < time.monotonic():
             raise HTTPException(401, "Log in first")
         return name, user
+
+    @app.middleware("http")
+    async def guarded(request, call_next):
+        response = await call_next(request)
+        response.headers.update(HEADERS)
+        return response
+
+    @app.get("/")
+    def page():
+        return FileResponse(WEB / "index.html", media_type="text/html")
+
+    @app.get("/static/{name}")
+    def static(name: str):
+        if name not in FILES:
+            raise HTTPException(404, "No such file")
+        return FileResponse(WEB / name, media_type=FILES[name])
+
+    @app.get("/me")
+    def me(who: tuple[str, dict] = Depends(account)):
+        return {"username": who[0], "groups": who[1]["groups"]}
+
+    @app.post("/logout")
+    def logout(authorization: str = Header(default="")):
+        tokens.pop(authorization.removeprefix("Bearer "), None)
+        return {}
+
+    @app.post("/feedback")
+    def rate(body: Feedback, who: tuple[str, dict] = Depends(account)):
+        asked = any(r["trace_id"] == body.trace_id and r.get("user") == who[0] for r in read_traces(traces))
+        if not asked:
+            raise HTTPException(404, "No such answer")
+        record = {"time": datetime.now().isoformat(timespec="seconds"), "user": who[0]} | body.model_dump()
+        write_feedback(feedback_file(traces), record)
+        return {}
 
     @app.post("/login")
     def login(body: Login):
@@ -121,6 +180,7 @@ def create_app(
         def work() -> None:
             # Runs to the end even if the caller goes away, so the queue and the trace stay right.
             start = time.perf_counter()
+            last = None
             try:
                 with gpu:
                     trace["queued_ms"] = round((time.perf_counter() - start) * 1000)
@@ -131,20 +191,21 @@ def create_app(
                         on_token=lambda text: events.put(event("token", {"text": text})),
                         trace=trace,
                     )
-                events.put(event("done", {
+                last = event("done", {
                     "trace_id": trace["trace_id"], "found": result.found, "answer": result.text,
-                    "citations": [asdict(c) for c in result.citations],
-                }))  # fmt: skip
+                    "citations": cited(result),
+                })  # fmt: skip
             except Exception as error:
                 trace["outcome"], trace["error"] = "error", f"{type(error).__name__}: {error}"
                 message = "The answer could not be produced"
-                events.put(event("error", {"trace_id": trace["trace_id"], "message": message}))
+                last = event("error", {"trace_id": trace["trace_id"], "message": message})
             finally:
                 with counter:
                     waiting[0] -= 1
                 try:
                     write_trace(traces, trace)
                 finally:
+                    events.put(last)
                     events.put(None)
 
         threading.Thread(target=work, daemon=True).start()

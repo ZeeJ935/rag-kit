@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from rag.api.app import create_app
 from rag.api.users import add_user
 from rag.query.answer import Answer, Citation
-from rag.trace import read_traces
+from rag.query.search import Hit
+from rag.trace import explain, feedback_file, feedback_for, read_traces
 
 
 class Ask:
@@ -30,7 +31,8 @@ class Ask:
         on_token("Friday ")
         on_token("[S1].")
         trace["outcome"] = "answered"
-        return Answer(True, "Friday [S1].", [Citation("S1", "c1", "s/a.md", 3, ["Pay"])])
+        hit = Hit("c1", "s/a.md", "Salaries are paid on Friday.", ["Pay"], 3, 4.0, header="Pay")
+        return Answer(True, "Friday [S1].", [Citation("S1", "c1", "s/a.md", 3, ["Pay"])], context=[hit])
 
 
 @pytest.fixture
@@ -125,3 +127,58 @@ def test_each_user_has_a_rate_limit(service):
     codes = [client.post("/ask", json={"question": "q"}, headers=ann).status_code for _ in range(7)]
     assert codes == [200] * 5 + [429] * 2
     assert client.post("/ask", json={"question": "q"}, headers=bob).status_code == 200
+
+
+def ask_once(client, headers):
+    return events(client.post("/ask", json={"question": "pay day?"}, headers=headers))[-1][1]
+
+
+def test_a_citation_comes_with_the_passage_it_points_to(service):
+    client = service[0]
+    (citation,) = ask_once(client, token(client))["citations"]
+    assert citation["text"] == "Salaries are paid on Friday."
+
+
+def test_feedback_is_linked_to_its_trace(service):
+    client, _, _, traces = service
+    ann = token(client)
+    trace_id = ask_once(client, ann)["trace_id"]
+    for rating, comment in (("up", ""), ("down", "out of date")):
+        body = {"trace_id": trace_id, "rating": rating, "comment": comment}
+        assert client.post("/feedback", json=body, headers=ann).status_code == 200
+    (record,) = read_traces(traces)
+    latest = feedback_for(feedback_file(traces), record["trace_id"])
+    assert (latest["rating"], latest["comment"], latest["user"]) == ("down", "out of date", "ann")
+    assert "Feedback: down (out of date)" in explain(record, latest)
+
+
+def test_only_the_person_who_asked_can_rate_an_answer(service):
+    client, _, _, traces = service
+    trace_id = ask_once(client, token(client))["trace_id"]
+    bob = token(client, "bob", "battery staple")
+    for wanted in (trace_id, "0" * 16):
+        response = client.post("/feedback", json={"trace_id": wanted, "rating": "up"}, headers=bob)
+        assert response.status_code == 404
+    assert client.post("/feedback", json={"trace_id": trace_id, "rating": "up"}).status_code == 401
+    assert not feedback_file(traces).exists()
+
+
+def test_who_am_i_and_signing_out(service):
+    client = service[0]
+    ann = token(client)
+    assert client.get("/me", headers=ann).json() == {"username": "ann", "groups": ["all", "hr"]}
+    assert client.post("/logout", headers=ann).status_code == 200
+    assert client.get("/me", headers=ann).status_code == 401
+
+
+def test_the_page_runs_only_its_own_code_and_never_reads_text_as_html(service):
+    client = service[0]
+    page = client.get("/")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert "default-src 'self'" in page.headers["content-security-policy"]
+    script = client.get("/static/app.js").text
+    assert client.get("/static/app.css").status_code == 200
+    for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert unsafe not in script
+    assert "http://" not in page.text and "https://" not in page.text  # nothing is fetched from outside
+    assert client.get("/static/..%2Fapp.py").status_code == 404

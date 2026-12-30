@@ -32,7 +32,25 @@ def read_traces(folder: Path) -> list[dict]:
     ]
 
 
-def explain(record: dict) -> str:
+def feedback_file(folder: Path) -> Path:
+    """Beside the trace folder, so that it is never read as a trace."""
+    return folder.parent / "feedback.jsonl"
+
+
+def write_feedback(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def feedback_for(path: Path, trace_id: str) -> dict | None:
+    """The latest rating of an answer; a person may change their mind."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    found = [r for r in map(json.loads, lines) if r["trace_id"] == trace_id]
+    return found[-1] if found else None
+
+
+def explain(record: dict, feedback: dict | None = None) -> str:
     lines = [
         f"Trace {record['trace_id']}  {record.get('time', '')}  user {record.get('user', '')}",
         f"Question: {record.get('question', '')}",
@@ -42,6 +60,9 @@ def explain(record: dict) -> str:
         f"Tokens:   {record.get('tokens')}",
         f"Outcome:  {record.get('outcome')}",
     ]
+    if feedback:
+        comment = f" ({feedback['comment']})" if feedback.get("comment") else ""
+        lines.append(f"Feedback: {feedback['rating']}{comment}")
     if record.get("error"):
         lines.append(f"Error:    {record['error']}")
     lines.append(f"Answer:   {record.get('answer')}")
@@ -67,7 +88,8 @@ def main() -> None:
         records = [r for r in records if r["trace_id"].startswith(sys.argv[1])]
     if not records:
         sys.exit("No such trace")
-    print(explain(records[-1]))
+    record = records[-1]
+    print(explain(record, feedback_for(feedback_file(FOLDER), record["trace_id"])))
 
 
 if __name__ == "__main__":
