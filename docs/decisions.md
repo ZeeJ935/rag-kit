@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Duplicates need the same text and the same access
+
+- **Choice:** documents are aliases of one another only when tenant, content hash and access groups all match. Otherwise each is indexed.
+- **Reason:** shared chunks never have to show one person the name or link of a document they may not see, and no access lists are merged.
+- **Evidence:** registry tests. The sample corpus has no exact duplicates, so the extra index cost is unmeasured.
+
 ## 2026-12-30 · PyTorch 2.14 from the CUDA 13.0 index
 
 - **Choice:** `torch` 2.14 and `torchvision` 0.29, from the cu130 index on Windows and from PyPI elsewhere.

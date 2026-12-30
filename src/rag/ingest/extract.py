@@ -172,13 +172,13 @@ def save_parsed(out: Path, doc: ParsedDocument, stamp: str) -> None:
     os.replace(partial, path)  # a crash leaves the old file or the new one, never half
 
 
-def _metadata(path: Path) -> dict[str, str]:
+def read_metadata(path: Path) -> dict[str, str]:
     return {k.decode(): v.decode() for k, v in pq.read_schema(path).metadata.items()}
 
 
 def load_parsed(out: Path, doc_id: str) -> ParsedDocument:
     path = parsed_path(out, doc_id)
-    meta = _metadata(path)
+    meta = read_metadata(path)
     blocks = [Block(**row) for row in pq.read_table(path).to_pylist()]
     return ParsedDocument(meta["doc_id"], meta["source"], meta["title"], int(meta["pages"]), blocks)
 
@@ -191,7 +191,7 @@ def extract_all(source: str, root: Path, out: Path, extractor: Extractor) -> Rep
         try:
             stamp = f"{EXTRACTOR_VERSION}:{hashlib.sha256(path.read_bytes()).hexdigest()}"
             saved = parsed_path(out, doc_id)
-            if saved.exists() and _metadata(saved)["stamp"] == stamp:
+            if saved.exists() and read_metadata(saved)["stamp"] == stamp:
                 report.skipped.append(doc_id)
                 continue
             save_parsed(out, extractor.extract(path, doc_id=doc_id, source=source), stamp)

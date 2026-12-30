@@ -10,6 +10,10 @@ The attempt number guards the row: a worker that lost its lease cannot complete 
 Only index jobs can go dead. Deletes and access changes retry for ever, with a growing wait, because
 giving up would leave text searchable by people who must not see it. For a pending job, `lease_until`
 is the earliest time it may be claimed.
+
+Documents with the same tenant, content and access groups are duplicates. One is indexed and the rest
+are aliases that point to it in `canonical_doc_id`. Copies with different access groups are indexed
+separately, so nobody is ever shown the name of a document they may not see.
 """
 
 import sqlite3
@@ -20,7 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE documents (
@@ -30,6 +34,7 @@ CREATE TABLE documents (
     content_hash TEXT NOT NULL,
     indexed_hash TEXT,
     chunk_count INTEGER NOT NULL DEFAULT 0,
+    canonical_doc_id TEXT REFERENCES documents,
     deleted_at REAL,
     updated_at REAL NOT NULL
 );
@@ -144,6 +149,7 @@ class Registry:
             else:
                 change = "unchanged"
             acl_changed = row is not None and self.acl_groups(doc_id) != groups
+            was_alias = row is not None and row["canonical_doc_id"] is not None
 
             self._db.execute(
                 "INSERT INTO documents (doc_id, tenant, source, content_hash, updated_at)"
@@ -164,7 +170,57 @@ class Registry:
                 self._enqueue(doc_id, "acl", content_hash)
             elif acl_changed:
                 self._enqueue(doc_id, "index", content_hash)
+
+            if change != "unchanged":
+                # It may no longer match its group. It rejoins one below if it still does.
+                self._db.execute("UPDATE documents SET canonical_doc_id = NULL WHERE doc_id = ?", (doc_id,))
+                if was_alias:
+                    self._enqueue(doc_id, "index", content_hash)
+                if row is not None and row["content_hash"] != content_hash:
+                    self._regroup(tenant, row["content_hash"])
+                self._regroup(tenant, content_hash)
         return change
+
+    def _regroup(self, tenant: str, content_hash: str) -> None:
+        """Give each set of duplicates one original, and queue the work that follows from changes."""
+        rows = self._db.execute(
+            "SELECT * FROM documents WHERE tenant = ? AND content_hash = ? AND deleted_at IS NULL"
+            " ORDER BY doc_id",
+            (tenant, content_hash),
+        ).fetchall()
+        groups: dict[tuple, list[sqlite3.Row]] = {}
+        for row in rows:
+            groups.setdefault(tuple(self.acl_groups(row["doc_id"])), []).append(row)
+        for members in groups.values():
+            # Keep the original that is already indexed, so a new copy does not move it.
+            original = min(
+                members,
+                key=lambda r: (r["canonical_doc_id"] is not None, r["indexed_hash"] != content_hash),
+            )["doc_id"]
+            for row in members:
+                doc_id, previous = row["doc_id"], row["canonical_doc_id"]
+                target = None if doc_id == original else original
+                if target == previous:
+                    continue
+                self._db.execute(
+                    "UPDATE documents SET canonical_doc_id = ? WHERE doc_id = ?", (target, doc_id)
+                )
+                if target is None:
+                    self._cancel(doc_id, "delete")
+                    self._enqueue(doc_id, "index", content_hash)
+                elif previous is None:
+                    self._cancel(doc_id, "index")
+                    self._cancel(doc_id, "acl")
+                    running = self._db.execute(
+                        "SELECT 1 FROM jobs WHERE doc_id = ? AND state = 'running'", (doc_id,)
+                    ).fetchone()
+                    if row["chunk_count"] or running:
+                        self._enqueue(doc_id, "delete", content_hash)
+
+    def canonical_of(self, doc_id: str) -> str | None:
+        """The document whose chunks stand in for this one, or None if it has its own."""
+        row = self._document(doc_id)
+        return row["canonical_doc_id"] if row else None
 
     def delete_document(self, doc_id: str) -> None:
         with self._write():
@@ -178,6 +234,8 @@ class Registry:
             self._cancel(doc_id, "index")
             self._cancel(doc_id, "acl")
             self._enqueue(doc_id, "delete", row["content_hash"])
+            self._db.execute("UPDATE documents SET canonical_doc_id = NULL WHERE doc_id = ?", (doc_id,))
+            self._regroup(row["tenant"], row["content_hash"])
 
     def _enqueue(self, doc_id: str, kind: str, content_hash: str) -> None:
         self._db.execute(
@@ -198,11 +256,12 @@ class Registry:
         """Lease the next job: deletes first, then access changes, then indexing."""
         with self._write():
             now = self._clock()
-            # A deleted document has nothing left to index, whether its job is waiting or abandoned.
+            # A deleted document or an alias has nothing to index, whether its job is waiting or abandoned.
             self._db.execute(
                 "UPDATE jobs SET state = 'cancelled', updated_at = :now WHERE kind != 'delete'"
                 " AND (state = 'pending' OR (state = 'running' AND lease_until < :now))"
-                " AND doc_id IN (SELECT doc_id FROM documents WHERE deleted_at IS NOT NULL)",
+                " AND doc_id IN (SELECT doc_id FROM documents WHERE deleted_at IS NOT NULL"
+                " OR canonical_doc_id IS NOT NULL)",
                 {"now": now},
             )
             self._db.execute(
