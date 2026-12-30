@@ -1,6 +1,7 @@
 """The answering model."""
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -22,7 +23,7 @@ class Reply:
 class LLM(Protocol):
     name: str
 
-    def chat(self, system: str, user: str) -> Reply: ...
+    def chat(self, system: str, user: str, on_token: Callable[[str], None] | None = None) -> Reply: ...
 
 
 class OllamaLLM:
@@ -38,7 +39,7 @@ class OllamaLLM:
         """
         self.client.generate(self.name, options=self.options, keep_alive=KEEP_LOADED)
 
-    def chat(self, system: str, user: str) -> Reply:
+    def chat(self, system: str, user: str, on_token: Callable[[str], None] | None = None) -> Reply:
         start = time.perf_counter()
         first, parts, last = None, [], None
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -53,6 +54,8 @@ class OllamaLLM:
             if last.message.content:
                 first = first or time.perf_counter()
                 parts.append(last.message.content)
+                if on_token:
+                    on_token(last.message.content)
         end = time.perf_counter()
         return Reply(
             text="".join(parts).strip(),

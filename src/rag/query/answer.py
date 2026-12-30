@@ -1,6 +1,7 @@
 """Answer a question from the documents the user may see, with citations, or say "not found"."""
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -65,6 +66,26 @@ def check_citations(text: str, used: dict[str, Hit]) -> tuple[str, list[Citation
     return text, citations, invalid
 
 
+class Stream:
+    """Pass the model's words on, holding back the start until it cannot be the "not found" marker."""
+
+    def __init__(self, send: Callable[[str], None]):
+        self.send, self.held, self.open = send, "", False
+
+    def __call__(self, text: str) -> None:
+        if self.open:
+            return self.send(text)
+        self.held += text
+        start = self.held.lstrip()
+        if not (NOT_FOUND.startswith(start) or start.startswith(NOT_FOUND)):
+            self.open = True
+            self.send(self.held)
+
+
+def brief(hit: Hit) -> dict:
+    return {"chunk_id": hit.chunk_id, "doc_id": hit.doc_id, "score": round(hit.score, 3)}
+
+
 def answer(
     question: str,
     *,
@@ -78,17 +99,56 @@ def answer(
     keep: int,
     not_found_below: float,
     budget: int,
+    on_token: Callable[[str], None] | None = None,
+    trace: dict | None = None,
 ) -> Answer:
+    trace = {} if trace is None else trace
+    stages = trace.setdefault("stages_ms", {})
+    mark = time.perf_counter()
+
+    def took(stage: str) -> None:
+        nonlocal mark
+        now = time.perf_counter()
+        stages[stage] = round((now - mark) * 1000)
+        mark = now
+
+    def done(result: Answer, outcome: str) -> Answer:
+        trace.update(outcome=outcome, answer=result.text, invalid_ids=result.invalid_ids)
+        return result
+
+    trace["filter"] = {"tenant": tenant, "acl_groups_any": list(groups)}
     hits = searcher.search(question, tenant=tenant, groups=groups, limit=pool)
+    took("search")
+    trace["candidates"] = [brief(h) for h in hits]
     hits = rerank(question, hits, reranker, keep=keep)
+    took("rerank")
+    trace["reranked"] = [brief(h) for h in hits]
     top = hits[0].score if hits else None
     # The threshold decides whether there is anything to answer from, not which passages are sent.
     if top is None or top < not_found_below:
-        return Answer(False, "not found", top_score=top)
+        return done(Answer(False, "not found", top_score=top), "below_threshold")
     context, used = build_context(hits, budget=budget, count=count)
-    reply = llm.chat(SYSTEM, f"{context}\n\nQuestion: {question}")
+    took("context")
+    trace["context"] = [
+        {
+            "id": key,
+            "chunk_id": h.chunk_id,
+            "doc_id": h.doc_id,
+            "content_hash": h.content_hash,
+            "text": h.full_text,
+        }  # fmt: skip
+        for key, h in used.items()
+    ]
+    prompt = f"{context}\n\nQuestion: {question}"
+    # Only a caller that wants the words as they come needs the model to hand them over.
+    reply = llm.chat(SYSTEM, prompt, Stream(on_token)) if on_token else llm.chat(SYSTEM, prompt)
+    took("llm")
+    stages["first_token"] = round(reply.first_token_s * 1000)
+    trace["model_output"] = reply.text
+    trace["tokens"] = {"prompt": reply.prompt_tokens, "output": reply.output_tokens}
     seen = list(used.values())
     if reply.text.startswith(NOT_FOUND) or not reply.text:
-        return Answer(False, "not found", context=seen, top_score=top, reply=reply)
+        missing = Answer(False, "not found", context=seen, top_score=top, reply=reply)
+        return done(missing, "model_said_not_found")
     text, citations, invalid = check_citations(reply.text, used)
-    return Answer(True, text, citations, invalid, seen, top, reply)
+    return done(Answer(True, text, citations, invalid, seen, top, reply), "answered")

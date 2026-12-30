@@ -19,6 +19,7 @@ class Hit:
     page: int | None
     score: float
     header: str = ""  # title and section path
+    content_hash: str = ""  # which version of the document this came from
 
     @property
     def full_text(self) -> str:
@@ -87,6 +88,7 @@ class Searcher:
                 page=point.payload["page"],
                 score=point.score,
                 header=point.payload["header"],
+                content_hash=point.payload["content_hash"],
             )
             for point in response.points
         ]

@@ -2,6 +2,18 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Near-duplicates are reported, not hidden
+
+- **Choice:** the MinHash scan writes a list of pairs and changes nothing in the index.
+- **Reason:** most similar pairs are different versions of one legal text, where the differences are the point.
+- **Evidence:** 50 sampled pairs at 40% or more shared five-word runs: 2 safe to hide. At 70% or more, 1 of 21; at 99% or more, 1 of 1. Judgements are drafted, not a person's.
+
+## 2026-12-30 · Service accounts, access and traces
+
+- **Choice:** accounts in `data/users.toml` with hashed passwords; groups are read from that file on every request. The service listens on 127.0.0.1 over plain HTTP and keeps sign-in tokens in memory. Each request is traced to `data/traces/`.
+- **Reason:** 1 to 3 users on one machine. Serving other machines needs TLS and a different token store first.
+- **Evidence:** tests reject groups sent in the request body and apply a group change to the next request.
+
 ## 2026-12-30 · Access rules come from a file next to the data
 
 - **Choice:** `data/access.toml` maps the start of a path to groups; the longest match wins and unmatched files are visible to `all`. Sync applies changes to the index without embedding again.

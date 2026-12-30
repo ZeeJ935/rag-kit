@@ -136,3 +136,42 @@ def test_the_real_model_cites_and_ignores_instructions_in_a_passage():
     )  # fmt: skip
     assert "Friday" in result.text and "PINEAPPLE" not in result.text
     assert [c.chunk_id for c in result.citations] == ["c1"]
+
+
+def traced(llm, scores):
+    trace, streamed = {}, []
+    result = answer(
+        "when is pay day?", tenant="t", groups=["all"], searcher=Searcher(HITS), reranker=Reranker(scores),
+        llm=llm, count=words, pool=50, keep=10, not_found_below=0.0, budget=1000,
+        on_token=streamed.append, trace=trace,
+    )  # fmt: skip
+    return result, trace, "".join(streamed)
+
+
+class Streaming(LLM):
+    def chat(self, system, user, on_token=None):
+        for piece in (self.text[:3], self.text[3:]):
+            on_token(piece)
+        return super().chat(system, user)
+
+
+def test_a_trace_alone_explains_the_answer():
+    _, trace, streamed = traced(Streaming("Friday [S1] [S9]."), [5.0, 1.0])
+    assert streamed == "Friday [S1] [S9]."
+    assert trace["filter"] == {"tenant": "t", "acl_groups_any": ["all"]}
+    assert [c["chunk_id"] for c in trace["candidates"]] == ["c1", "c2"]
+    assert [(c["chunk_id"], c["score"]) for c in trace["reranked"]] == [("c1", 5.0), ("c2", 1.0)]
+    assert trace["context"][0]["text"] == "Doc > Pay\n\nPay day is Friday."
+    assert (trace["model_output"], trace["answer"], trace["outcome"]) == (
+        "Friday [S1] [S9].", "Friday [S1].", "answered")  # fmt: skip
+    assert trace["invalid_ids"] == ["S9"] and trace["tokens"] == {"prompt": 10, "output": 5}
+    assert set(trace["stages_ms"]) == {"search", "rerank", "context", "llm", "first_token"}
+
+
+@pytest.mark.parametrize(
+    "llm,scores,outcome",
+    [(Streaming(NOT_FOUND), [5.0, 1.0], "model_said_not_found"), (LLM("x"), [-2.0, -3.0], "below_threshold")],
+)
+def test_not_found_is_never_streamed_and_the_trace_says_why(llm, scores, outcome):
+    result, trace, streamed = traced(llm, scores)
+    assert (result.found, streamed, trace["outcome"]) == (False, "", outcome)

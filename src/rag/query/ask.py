@@ -4,6 +4,7 @@ Run: uv run python -m rag.query.ask "How long can a probation period be?"
 """
 
 import argparse
+import hashlib
 import sys
 from collections.abc import Callable
 from functools import partial
@@ -15,7 +16,7 @@ from rag.ingest.clean import TENANT
 from rag.providers.embedder import LocalEmbedder
 from rag.providers.llm import OllamaLLM
 from rag.providers.reranker import LocalReranker
-from rag.query.answer import Answer, answer
+from rag.query.answer import SYSTEM, Answer, answer
 from rag.query.search import Searcher
 
 PROMPT_TOKENS = 600  # room kept for the instructions and the question
@@ -58,6 +59,7 @@ def pipeline() -> tuple[Callable[..., Answer], dict]:
         "not_found_below": reranking["not_found_below"],
         "llm": llm.name,
         "evidence_tokens": budget,
+        "prompt": hashlib.sha256(SYSTEM.encode("utf-8")).hexdigest()[:12],
     }
     return ask, setup
 
