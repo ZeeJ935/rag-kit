@@ -22,6 +22,9 @@ overlap_tokens = 0
 [reranker]
 name = "Qwen/Qwen3-Reranker-0.6B"
 keep = 10
+# Best score under this: answer "not found" without calling the LLM. Chosen on the development
+# questions; valid only for the reranker above.
+not_found_below = -3.0
 
 [llm]
 provider = "ollama"

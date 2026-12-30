@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Embedder stays Qwen3-Embedding-0.6B
+
+- **Choice:** keep `Qwen/Qwen3-Embedding-0.6B`. BGE-M3 was close and stays the challenger.
+- **Reason:** with reranking it put 2 more of 83 questions in the top 10 (3 won, 1 lost), under the 3 set beforehand as worth a rebuild. It did index twice as fast, which may justify another look before the corpus grows.
+- **Evidence:** Windows PC, development split, same chunks and keyword vectors, 100 of the 150 golden questions not reviewed. recall@10 / recall@50 / MRR with reranking: Qwen 0.892 / 0.940 / 0.704, BGE-M3 0.916 / 0.964 / 0.712. Dense only: 0.892 / 0.940 / 0.611 and 0.904 / 1.000 / 0.670. Indexing 42.5 and 85.8 chunks/s, peak 1.7 and 1.9 GiB. Query on CPU plus search p50 0.16 s and 0.10 s.
+
 ## 2026-12-30 · Rerank 50 results, reading the title and section path
 
 - **Choice:** Qwen3-Reranker-0.6B reads the top 50 hybrid results, each as title and section path followed by the text, and keeps 10. The title and section path are stored with every chunk.
