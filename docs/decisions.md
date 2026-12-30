@@ -2,6 +2,18 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Rerank 30 candidates on the 12 GB Windows profile
+
+- **Choice:** `rerank_candidates = 30`, down from 50. The other profiles are unchanged.
+- **Reason:** the first word missed the 3.0 s target.
+- **Evidence:** chosen on development questions: recall@10 0.892 to 0.916, recall@6 0.892 to 0.880 (83 questions); first word p95 3.53 to 2.84 s (40 questions). On 44 held-out questions: first word p95 3.72 to 2.92 s, recall@10 34 of 35 both times, correct refusal 9 of 9. Held-out had been run before; the setting was not chosen on it.
+
+## 2026-12-30 · Pilot accepted with the large load test outstanding
+
+- **Choice:** close the pilot phase. The owner set aside the 4M-chunk load test.
+- **Reason:** the test data does not fit on the system drive, and the index holds about 21,500 chunks.
+- **Evidence:** 143 tests passed, including access and delete. On held-out: recall@10 34 of 35, faithfulness by the judge 34 of 35, first word p95 2.92 s, full answer p95 4.8 s. At 1M synthetic chunks, search p95 68 ms, 1.7 GB of memory, 7.9 GB of disk.
+
 ## 2026-12-30 · Near-duplicates are reported, not hidden
 
 - **Choice:** the MinHash scan writes a list of pairs and changes nothing in the index.

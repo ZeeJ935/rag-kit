@@ -42,7 +42,7 @@ llm = "qwen3.5:9b"
 ingest_device = "cuda"
 query_embed_device = "cpu"
 rerank_device = "cuda"
-rerank_candidates = 50
+rerank_candidates = 30
 
 [profiles.nvidia_8gb]
 llm = "qwen3.5:4b"

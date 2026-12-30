@@ -47,9 +47,12 @@ def test_a_restored_copy_holds_the_same_index_registry_and_access(backed_up, res
     copy = Searcher(pipe.client, QueryEmbedder(), alias=alias)  # also checks the embedding model
     for groups in (["all"], ["all", "hr"]):
         who = {"tenant": "default", "groups": groups}
-        assert [h.chunk_id for h in copy.search("travel expenses", **who)] == [
-            h.chunk_id for h in original.search("travel expenses", **who)
+        # Equal scores come back in no fixed order, so compare what was found and how it scored.
+        found = [
+            sorted((h.score, h.chunk_id) for h in searcher.search("travel expenses", **who))
+            for searcher in (original, copy)
         ]
+        assert found[0] == found[1] and found[0]
     with Registry(target / "registry.db") as registry:
         assert registry.live_documents() == pipe.registry.live_documents()
         assert registry.acl_groups("s/secret.md") == ["hr"]

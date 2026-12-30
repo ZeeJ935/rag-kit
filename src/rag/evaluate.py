@@ -145,7 +145,12 @@ def main() -> None:
         **git_state(),
     }
     with Registry(config.ROOT / "data" / "registry.db") as registry:
-        for name, mode, pool in RUNS:
+        # A gate must also measure the pool this machine really serves with.
+        served = profile["rerank_candidates"]
+        runs = RUNS
+        if served not in (pool for _, mode, pool in RUNS if mode == "hybrid"):
+            runs += ((f"hybrid-rerank{served}", "hybrid", served),)
+        for name, mode, pool in runs:
 
             def search(question, groups, mode=mode, pool=pool):
                 hits = searcher.search(question, tenant=TENANT, groups=groups, mode=mode, limit=pool or DEPTH)
