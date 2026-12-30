@@ -63,6 +63,7 @@ class Report:
     extracted: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
+    empty: list[str] = field(default_factory=list)
 
 
 def join_fragments(parts: list[str]) -> str:
@@ -74,6 +75,10 @@ def join_fragments(parts: list[str]) -> str:
         glue = "" if not text or part[0] in ".,;:!?)]'’" or text[-1] in "([" else " "
         text += glue + part
     return text
+
+
+class NoText(ValueError):
+    """The file was read and holds nothing to index."""
 
 
 class Extractor:
@@ -90,7 +95,7 @@ class Extractor:
 
     def extract(self, path: Path, *, doc_id: str, source: str) -> ParsedDocument:
         if path.stat().st_size == 0:
-            raise ValueError("empty file")
+            raise NoText("empty file")
         title, target = "", path
         if path.suffix.lower() == ".md":
             text = path.read_text(encoding="utf-8-sig")
@@ -106,7 +111,7 @@ class Extractor:
             raise ValueError(errors)
         blocks = list(self._blocks(result.document))
         if not blocks:
-            raise ValueError("no text found")
+            raise NoText("no text found")
         if not title and path.suffix.lower() == ".pdf":
             title = self._pdf_title(path)
         if not title:
@@ -196,6 +201,9 @@ def extract_all(source: str, root: Path, out: Path, extractor: Extractor) -> Rep
                 continue
             save_parsed(out, extractor.extract(path, doc_id=doc_id, source=source), stamp)
             report.extracted.append(doc_id)
+        except NoText as error:
+            report.empty.append(doc_id)
+            report.failed[doc_id] = str(error)
         except Exception as error:  # one bad file must not stop the batch
             report.failed[doc_id] = f"{type(error).__name__}: {error}"
     return report

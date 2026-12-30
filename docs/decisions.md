@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Access rules come from a file next to the data
+
+- **Choice:** `data/access.toml` maps the start of a path to groups; the longest match wins and unmatched files are visible to `all`. Sync applies changes to the index without embedding again.
+- **Reason:** the sample sources carry no access lists. The file names private folders, so it is not tracked.
+- **Evidence:** tests show revoked access disappears from dense, keyword and hybrid search after a sync. A real source with its own access lists would replace the file.
+
 ## 2026-12-30 · Search and answers accepted on the held-out questions, with two exceptions
 
 - **Choice:** move on to the pilot phase. The owner set aside the second-machine check, and the judge rests on drafted labels.

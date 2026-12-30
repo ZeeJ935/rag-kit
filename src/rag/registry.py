@@ -221,6 +221,29 @@ class Registry:
                     if row["chunk_count"] or running:
                         self._enqueue(doc_id, "delete", content_hash)
 
+    def live_documents(self) -> dict[str, str]:
+        """Every document that has not been deleted, with its source."""
+        rows = self._db.execute("SELECT doc_id, source FROM documents WHERE deleted_at IS NULL")
+        return dict(rows.fetchall())
+
+    def has_restricted_documents(self) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM acl JOIN documents USING (doc_id)"
+            " WHERE deleted_at IS NULL AND group_name != 'all' LIMIT 1"
+        ).fetchone()
+        return row is not None
+
+    def has_open_job(self, doc_id: str) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM jobs WHERE doc_id = ? AND state IN ('pending', 'running') LIMIT 1", (doc_id,)
+        ).fetchone()
+        return row is not None
+
+    def requeue(self, doc_id: str) -> None:
+        """Index a document again because the index does not hold what it should."""
+        with self._write():
+            self._enqueue(doc_id, "index", self._document(doc_id)["content_hash"])
+
     def canonical_of(self, doc_id: str) -> str | None:
         """The document whose chunks stand in for this one, or None if it has its own."""
         row = self._document(doc_id)
@@ -335,7 +358,7 @@ class Registry:
                     (job.doc_id,),
                 )
 
-    def release(self, job: Job) -> None:
+    def release(self, job: Job, retry_after: float = 0) -> None:
         """Hand back a job that was not attempted to the end. It does not count as an attempt."""
         with self._write():
             newer = self._db.execute(
@@ -343,9 +366,11 @@ class Registry:
                 (job.doc_id, job.kind),
             ).fetchone()
             self._finish(job, "cancelled" if newer else "pending")
+            wait = self._clock() + retry_after if retry_after else None
             self._db.execute(
-                "UPDATE jobs SET attempts = attempts - 1 WHERE job_id = ? AND state = 'pending'",
-                (job.job_id,),
+                "UPDATE jobs SET attempts = attempts - 1, lease_until = ?"
+                " WHERE job_id = ? AND state = 'pending'",
+                (wait, job.job_id),
             )
 
     def fail(self, job: Job, error: str, max_attempts: int = 3, retry_after: float = 0) -> None:

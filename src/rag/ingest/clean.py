@@ -15,12 +15,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from rag import config
+from rag.access import Access, rules_for
 from rag.ingest.extract import ParsedDocument, load_parsed, parsed_path, read_metadata, save_parsed
 from rag.registry import Registry
 
+EVERYONE_SEES = Access()  # no rules
 CLEANER_VERSION = 2  # raise it to clean every file again
 TENANT = "default"
-ACL_GROUPS = ("all",)  # one group until sources carry real access lists
 
 CHARACTERS = str.maketrans(
     {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "\u00a0": " ", "\u00ad": None,
@@ -43,6 +44,7 @@ class Report:
     processed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
+    empty: list[str] = field(default_factory=list)  # nothing left to index
 
 
 def shortcode_words(match: re.Match) -> str:
@@ -107,7 +109,7 @@ def content_hash(doc: ParsedDocument) -> str:
     return hashlib.sha256("\x1e".join(parts).encode("utf-8")).hexdigest()
 
 
-def clean_all(parsed: Path, out: Path, registry: Registry) -> Report:
+def clean_all(parsed: Path, out: Path, registry: Registry, access: Access = EVERYONE_SEES) -> Report:
     """Clean what changed since the last run, then make the registry match every cleaned document."""
     report = Report()
     found = {read_metadata(path)["doc_id"]: read_metadata(path) for path in parsed.glob("*.parquet")}
@@ -122,6 +124,7 @@ def clean_all(parsed: Path, out: Path, registry: Registry) -> Report:
             else:
                 doc = clean(load_parsed(parsed, doc_id))
                 if not doc.blocks:
+                    report.empty.append(doc_id)
                     raise ValueError("no text left after cleaning")
                 save_parsed(out, doc, stamp)
                 report.processed.append(doc_id)
@@ -131,7 +134,7 @@ def clean_all(parsed: Path, out: Path, registry: Registry) -> Report:
                 tenant=TENANT,
                 source=doc.source,
                 content_hash=content_hash(doc),
-                acl_groups=ACL_GROUPS,
+                acl_groups=access.groups_for(doc_id),
             )
         except Exception as error:  # one bad file must not stop the batch
             report.failed[doc_id] = f"{type(error).__name__}: {error}"
@@ -141,7 +144,8 @@ def clean_all(parsed: Path, out: Path, registry: Registry) -> Report:
 def main() -> None:
     data = config.ROOT / "data"
     with Registry(data / "registry.db") as registry:
-        report = clean_all(data / "parsed", data / "clean", registry)
+        access = rules_for(data / "access.toml", registry)
+        report = clean_all(data / "parsed", data / "clean", registry, access)
         jobs = registry.job_counts()
     print(f"{len(report.processed)} processed, {len(report.skipped)} unchanged, {len(report.failed)} failed")
     print(f"jobs: {jobs}")

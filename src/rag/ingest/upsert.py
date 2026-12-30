@@ -27,6 +27,11 @@ BM25 = models.Bm25Config(avg_len=112).model_dump(exclude_none=True)
 EMBED_AHEAD = 512  # chunks gathered across documents before embedding
 POINT_BATCH = 256
 RETRY_SECONDS = 600
+NOT_READY_SECONDS = 60
+
+
+class NotReady(Exception):
+    """An earlier stage has not caught up yet. That is not the document's fault."""
 
 
 @dataclass
@@ -106,11 +111,13 @@ def of_document(doc_id: str, from_index: int | None = None) -> models.Filter:
 
 def prepare(registry: Registry, job: Job, cleaned: Path, chunked: Path) -> list:
     """The chunks for an index job, after checking that every stage saw the same text."""
+    if not (parsed_path(cleaned, job.doc_id).exists() and parsed_path(chunked, job.doc_id).exists()):
+        raise NotReady("not cleaned and chunked yet")
     clean_stamp = read_metadata(parsed_path(cleaned, job.doc_id))["stamp"]
     if content_hash(load_parsed(cleaned, job.doc_id)) != job.content_hash:
-        raise ValueError("the registry and the cleaned file disagree; run rag.ingest.clean")
+        raise NotReady("the registry and the cleaned file disagree")
     if not read_metadata(parsed_path(chunked, job.doc_id))["stamp"].endswith(f":{clean_stamp}"):
-        raise ValueError("the chunks are stale; run rag.ingest.chunk")
+        raise NotReady("the chunks are stale")
     return load_chunks(chunked, job.doc_id)
 
 
@@ -233,6 +240,9 @@ def run_jobs(
                         index_waiting()
             except ResponseHandlingException:
                 raise
+            except NotReady:
+                registry.release(job, retry_after=NOT_READY_SECONDS)
+                del held[job.job_id]
             except Exception as error:
                 failed(job, error)
     finally:
