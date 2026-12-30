@@ -2,6 +2,12 @@
 
 Newest first. Record only choices that are costly to reverse.
 
+## 2026-12-30 · Rerank 50 results, reading the title and section path
+
+- **Choice:** Qwen3-Reranker-0.6B reads the top 50 hybrid results, each as title and section path followed by the text, and keeps 10. The title and section path are stored with every chunk.
+- **Reason:** with the body alone, reranking put fewer answers in the top 10 than search without it. Reading 100 results instead of 50 nearly doubles the time for one more question.
+- **Evidence:** Windows PC, 83 development questions (100 of the 150 golden questions not reviewed). recall@10 / MRR: hybrid 0.855 / 0.554; rerank 50, body only 0.831 / 0.634; rerank 50 0.892 / 0.704, p50 1.7 s; rerank 100 0.904 / 0.708, p50 3.2 s. Mac not measured.
+
 ## 2026-12-30 · Duplicates need the same text and the same access
 
 - **Choice:** documents are aliases of one another only when tenant, content hash and access groups all match. Otherwise each is indexed.

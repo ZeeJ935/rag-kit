@@ -134,6 +134,8 @@ def write(client, collection, registry, job, chunks, vectors, model, chunking_ve
                 "chunk_index": c.chunk_index,
                 "parent_id": c.parent_id,
                 "section_path": c.section_path,
+                # Title and section path, as indexed in front of the text.
+                "header": c.embed_text.removesuffix(c.text).rstrip(),
                 "text": c.text,
                 "page": c.page,
                 "page_end": c.page_end,

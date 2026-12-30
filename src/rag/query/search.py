@@ -18,6 +18,12 @@ class Hit:
     section_path: list[str]
     page: int | None
     score: float
+    header: str = ""  # title and section path
+
+    @property
+    def full_text(self) -> str:
+        """The text as it was indexed."""
+        return f"{self.header}\n\n{self.text}" if self.header else self.text
 
 
 class Searcher:
@@ -80,6 +86,7 @@ class Searcher:
                 section_path=point.payload["section_path"],
                 page=point.payload["page"],
                 score=point.score,
+                header=point.payload["header"],
             )
             for point in response.points
         ]

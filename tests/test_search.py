@@ -38,6 +38,13 @@ def test_every_mode_returns_only_what_the_user_may_see(searcher, mode):
 
 
 @pytest.mark.slow
+def test_a_hit_carries_the_title_it_was_indexed_with(searcher):
+    hit = searcher.search("travel expenses", tenant="default", groups=["all"])[0]
+    assert hit.header == "open.md"
+    assert hit.full_text == f"open.md\n\n{hit.text}"
+
+
+@pytest.mark.slow
 def test_a_query_from_another_embedding_model_is_refused(searcher):
     with pytest.raises(RuntimeError, match="embedding_model"):
         Searcher(searcher.client, QueryEmbedder("fake@2"), alias=searcher.alias)

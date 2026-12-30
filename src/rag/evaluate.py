@@ -1,6 +1,6 @@
 """Score retrieval on the golden set and write one JSON file per run.
 
-Run: uv run python -m rag.evaluate            (dense, bm25 and hybrid on the dev split)
+Run: uv run python -m rag.evaluate            (search alone, then reranked, on the dev split)
 
 The held-out split is for phase checks only: add --heldout there and nowhere else.
 """
@@ -8,23 +8,34 @@ The held-out split is for phase checks only: add --heldout there and nowhere els
 import argparse
 import json
 import math
+import subprocess
 import time
 from collections.abc import Callable
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 
+import torch
 from qdrant_client import QdrantClient
 
 from rag import config, golden
 from rag.golden import squash
 from rag.ingest.clean import TENANT
 from rag.providers.embedder import LocalEmbedder
+from rag.providers.reranker import LocalReranker
+from rag.query.rerank import rerank
 from rag.query.search import CANDIDATES, MODES, Hit, Searcher
 from rag.registry import Registry
 
 COVERAGE = 0.5  # share of a passage a chunk must hold when a chunk boundary cuts the passage
 DEPTH = 50
+# name, search mode, how many results the reranker reads (0: no reranking)
+RUNS = (
+    *((mode, mode, 0) for mode in MODES),
+    ("hybrid-rerank50", "hybrid", 50),
+    ("hybrid-rerank100", "hybrid", 100),
+    ("dense-rerank50", "dense", 50),
+)
 
 
 def covers(chunk_text: str, passage: str) -> bool:
@@ -101,6 +112,15 @@ def evaluate(
     return path
 
 
+def git_state() -> dict:
+    def run(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=config.ROOT, capture_output=True, encoding="utf-8", check=True
+        ).stdout.strip()
+
+    return {"commit": run("rev-parse", "--short", "HEAD"), "uncommitted": bool(run("status", "--porcelain"))}
+
+
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     args.add_argument("--heldout", action="store_true", help="only for a phase gate")
@@ -112,6 +132,9 @@ def main() -> None:
     profile, settings = config.profile(), config.models()
     embedder = LocalEmbedder(settings["embedder"]["name"], profile["query_embed_device"])
     searcher = Searcher(QdrantClient(config.service_url("QDRANT_URL", 6333), timeout=60), embedder)
+    device = profile["rerank_device"]
+    reranker = LocalReranker(settings["reranker"]["name"], device)
+    reranker.score("warm up", ["warm up"])  # the first call is slow and would distort the latency
     setup = {
         "profile": profile["name"],
         "split": split,
@@ -119,22 +142,35 @@ def main() -> None:
         "embedding_model": embedder.name,
         "chunking": settings["chunking"],
         "candidates": CANDIDATES,
+        **git_state(),
     }
     with Registry(config.ROOT / "data" / "registry.db") as registry:
-        for mode in MODES:
+        for name, mode, pool in RUNS:
+
+            def search(question, groups, mode=mode, pool=pool):
+                hits = searcher.search(question, tenant=TENANT, groups=groups, mode=mode, limit=pool or DEPTH)
+                return rerank(question, hits, reranker, keep=DEPTH) if pool else hits
+
+            extra = {"mode": mode}
+            if pool:
+                extra |= {"reranker": reranker.name, "rerank_pool": pool}
+                if device == "cuda":
+                    torch.cuda.reset_peak_memory_stats()
             path = evaluate(
                 items,
-                lambda q, groups, mode=mode: searcher.search(
-                    q, tenant=TENANT, groups=groups, mode=mode, limit=DEPTH
-                ),
+                search,
                 config.ROOT / "evals" / "results",
-                name=mode,
-                setup={**setup, "mode": mode},
+                name=name,
+                setup={**setup, **extra},
                 canonical=registry.canonical_of,
             )
             saved = json.loads(path.read_text(encoding="utf-8"))
             scores = "  ".join(f"{k} {v:.3f}" for k, v in saved["metrics"].items())
-            print(f"{mode:7} {scores}  ({saved['questions']} questions)")
+            latency = "  ".join(f"{k} {v / 1000:.2f}s" for k, v in saved["latency_ms"].items())
+            memory = ""
+            if pool and device == "cuda":
+                memory = f"  torch peak {torch.cuda.max_memory_reserved() / 1024**3:.1f} GiB"
+            print(f"{name:16} {scores}  {latency}{memory}  ({saved['questions']} questions)")
     if len(items) < 200:
         print("Fewer than 200 questions: treat these numbers as rough.")
 
