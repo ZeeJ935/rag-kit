@@ -126,6 +126,10 @@ class Registry:
     def _document(self, doc_id: str) -> sqlite3.Row | None:
         return self._db.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
 
+    def document(self, doc_id: str) -> dict | None:
+        row = self._document(doc_id)
+        return dict(row) if row else None
+
     def acl_groups(self, doc_id: str) -> list[str]:
         rows = self._db.execute("SELECT group_name FROM acl WHERE doc_id = ? ORDER BY group_name", (doc_id,))
         return [row[0] for row in rows]
@@ -331,7 +335,20 @@ class Registry:
                     (job.doc_id,),
                 )
 
-    def fail(self, job: Job, error: str, max_attempts: int = 3) -> None:
+    def release(self, job: Job) -> None:
+        """Hand back a job that was not attempted to the end. It does not count as an attempt."""
+        with self._write():
+            newer = self._db.execute(
+                "SELECT 1 FROM jobs WHERE doc_id = ? AND kind = ? AND state = 'pending'",
+                (job.doc_id, job.kind),
+            ).fetchone()
+            self._finish(job, "cancelled" if newer else "pending")
+            self._db.execute(
+                "UPDATE jobs SET attempts = attempts - 1 WHERE job_id = ? AND state = 'pending'",
+                (job.job_id,),
+            )
+
+    def fail(self, job: Job, error: str, max_attempts: int = 3, retry_after: float = 0) -> None:
         """Queue the job again. An index job is left dead after its last attempt."""
         with self._write():
             if job.kind == "index" and job.attempts >= max_attempts:
@@ -343,8 +360,8 @@ class Registry:
             ).fetchone()
             # A newer job for the same work replaces this one.
             self._finish(job, "cancelled" if newer else "pending", error)
-            if not newer and job.kind != "index":
-                wait = min(30 * 2 ** min(job.attempts, 10), 3600)
+            if not newer:
+                wait = retry_after if job.kind == "index" else min(30 * 2 ** min(job.attempts, 10), 3600)
                 self._db.execute(
                     "UPDATE jobs SET lease_until = ? WHERE job_id = ?", (self._clock() + wait, job.job_id)
                 )

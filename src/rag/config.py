@@ -21,3 +21,11 @@ def profile() -> dict:
     if name not in profiles:
         raise RuntimeError(f"Set RAG_PROFILE in .env to one of: {', '.join(profiles)}")
     return {"name": name, **profiles[name]}
+
+
+def service_url(variable: str, port: int) -> str:
+    """A local service's address. "localhost" is replaced, because Windows tries IPv6 first and each
+    request then waits about 2 seconds before reaching a service that listens on IPv4 only."""
+    load_dotenv(ROOT / ".env")
+    url = os.environ.get(variable) or f"http://127.0.0.1:{port}"
+    return url.replace("//localhost", "//127.0.0.1")
